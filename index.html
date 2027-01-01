@@ -31,7 +31,14 @@ small,.hint{font-size:12px;color:#64748b;line-height:1.45}.status{padding:10px;b
 <div class="hint" id="templateState">Загрузка встроенного шаблона документов…</div>
 </div>
 <form id="clientForm">
-<div class="card"><h2>2. Личные данные</h2><div class="grid">
+<div class="card"><h2>2. Автозаполнение по паспорту РФ</h2>
+<label>Фотография страницы загранпаспорта с фотографией и двумя строками MRZ внизу</label>
+<input id="passportPhoto" type="file" accept="image/*" capture="environment">
+<div class="actions" style="margin-top:10px"><button type="button" id="scanPassportBtn">Распознать паспорт</button></div>
+<div id="passportScanStatus" class="status">Фото обрабатывается на устройстве. Перед переносом данных проверь распознанные поля.</div>
+<p class="hint">Лучше фотографировать страницу целиком, ровно, без бликов. Дата выдачи и орган выдачи обычно не входят в MRZ — их нужно будет заполнить вручную. Фото не сохраняется в базе клиентов.</p>
+</div>
+<div class="card"><h2>3. Личные данные</h2><div class="grid">
 <div><label>Дата подачи</label><input name="submissionDate" type="date" required></div>
 <div><label>Фамилия (латиницей)</label><input name="surname" required autocapitalize="characters"></div>
 <div><label>Имя (латиницей)</label><input name="givenName" required autocapitalize="characters"></div>
@@ -39,13 +46,13 @@ small,.hint{font-size:12px;color:#64748b;line-height:1.45}.status{padding:10px;b
 <div><label>Место рождения</label><input name="birthplace"></div>
 <div><label>Гражданство</label><input name="nationality" value="RUSSIAN"></div>
 </div></div>
-<div class="card"><h2>3. Паспорт</h2><div class="grid">
+<div class="card"><h2>4. Паспорт</h2><div class="grid">
 <div class="full"><label>Номер паспорта</label><input name="passport" required autocapitalize="characters"></div>
 <div><label>Дата выдачи</label><input name="issueDate" type="date"></div>
 <div><label>Дата окончания</label><input name="expiryDate" type="date"></div>
 <div class="full"><label>Кем выдан</label><input name="issuedAt"></div>
 </div></div>
-<div class="card"><h2>4. Информация о въезде и продлении</h2><div class="grid">
+<div class="card"><h2>5. Информация о въезде и продлении</h2><div class="grid">
 <div><label>Тип визы</label><input name="visa" value="FREE VISA"></div>
 <div><label>Транспорт</label><select name="transport"><option value="PLANE">PLANE</option><option value="CAR">CAR</option><option value="BOAT">BOAT</option></select></div>
 <div><label>Откуда прибыл</label><input name="from"></div>
@@ -54,7 +61,7 @@ small,.hint{font-size:12px;color:#64748b;line-height:1.45}.status{padding:10px;b
 <div><label>Количество дней</label><input name="days" type="number" value="30" min="1"></div>
 <div class="full"><label>Причина продления</label><input name="reason" value="TOURISM"></div>
 </div></div>
-<div class="card"><h2>5. Адрес в Таиланде</h2><div class="grid">
+<div class="card"><h2>6. Адрес в Таиланде</h2><div class="grid">
 <div class="full"><label>Адрес одной строкой</label><input name="addressLine" placeholder="Например: 12/4 SOI ... RAWAI PHUKET"></div>
 <div><label>Номер дома</label><input name="houseNo"></div>
 <div><label>Дорога / Soi (не Tambon)</label><input name="road"></div>
@@ -71,10 +78,11 @@ small,.hint{font-size:12px;color:#64748b;line-height:1.45}.status{padding:10px;b
 <button type="reset" class="secondary">Очистить форму</button>
 </div><div id="status" class="status">Данные клиентов хранятся локально в браузере этого iPhone. Они не отправляются на сервер.</div></div>
 </form>
-<div class="card"><h2>6. Сохранённые клиенты</h2><div id="records"><small>Пока нет сохранённых записей.</small></div></div>
+<div class="card"><h2>7. Сохранённые клиенты</h2><div id="records"><small>Пока нет сохранённых записей.</small></div></div>
 <div class="card"><small><b>Важно:</b> это начальная версия. Перед подачей проверь все сведения и актуальные требования Phuket Immigration. Подписи, фото, отпечатки и отметки сотрудника иммиграции не заполняются автоматически. Храни доступ к телефону защищённым: база содержит паспортные данные.</small></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
 const DB='phuketImmigrationLocal', STORE='items';
 let db, templateBytes=null;
@@ -89,8 +97,6 @@ function values(){return Object.fromEntries(new FormData($('#clientForm')).entri
 function setValues(v){for(const [k,val] of Object.entries(v)){let el=$(`[name="${k}"]`);if(el)el.value=val}}
 function upper(v){return (v||'').trim().toUpperCase()}
 function dateParts(v){if(!v)return ['','',''];let [y,m,d]=v.split('-');return [d,m,y]}
-function dateText(v){if(!v)return '';let [y,m,d]=v.split('-');return `${d}/${m}/${y}`}
-function localToday(){let d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 function age(dob,sub){if(!dob||!sub)return '';let b=new Date(dob+'T00:00:00'),s=new Date(sub+'T00:00:00');let a=s.getFullYear()-b.getFullYear();if(s.getMonth()<b.getMonth()||(s.getMonth()===b.getMonth()&&s.getDate()<b.getDate()))a--;return String(a)}
 function draw(page,text,x,y,size=9){if(text)page.drawText(upper(String(text)),{x,y,size,font:font,color:PDFLib.rgb(.05,.05,.05)})}
 let font;
@@ -111,13 +117,33 @@ async function makePDF(v){
  let arr=dateParts(v.arrivalDate);draw(p1,arr[0],346,334);draw(p1,arr[1],428,334);draw(p1,arr[2],500,334);
  draw(p1,v.days||'30',448,265.5);draw(p1,v.reason||'TOURISM',215,197.5);
  draw(p2,v.addressLine,195,755);draw(p2,v.writtenBy,270,718.5);draw(p2,v.houseNo,162,679);draw(p2,v.road,265,679);draw(p2,v.tambon,415,679);draw(p2,v.amphoe,162,641);draw(p2,v.changwat,370,641);draw(p2,v.phone,72,590);
- draw(p3,dateText(v.submissionDate),424,688.2,9);
+ dateDraw(p3,v.submissionDate,[[468,688.2],[468,688.2],[468,688.2]]);
  draw(p3,(upper(v.surname)+' '+upper(v.givenName)).trim(),272,634.9);draw(p3,age(v.dob,v.submissionDate),136,614.2);draw(p3,v.nationality,252,614.2);draw(p3,v.reason||'TOURISM',372,594.2);
- draw(p4,'PHUKET IMMIGRATION',438,643.3);draw(p4,dateText(v.submissionDate),382,688.2,9);draw(p4,(upper(v.surname)+' '+upper(v.givenName)).trim(),155,583.5);
+ draw(p4,'PHUKET IMMIGRATION',438,643.3);draw(p4,'',405,624.3);draw(p4,(upper(v.surname)+' '+upper(v.givenName)).trim(),155,583.5);
  draw(p5,'PHUKET IMMIGRATION',402,624.2);dateDraw(p5,v.submissionDate,[[392,587.2],[448,587.2],[524,587.2]]);
  draw(p5,v.surname,252,550.2);draw(p5,v.givenName,416,550.2);draw(p5,age(v.dob,v.submissionDate),186,513.2);draw(p5,v.nationality,270,513.2);draw(p5,v.passport,452,513.2);
  const bytes=await out.save();let blob=new Blob([bytes],{type:'application/pdf'});let url=URL.createObjectURL(blob);let a=document.createElement('a');a.href=url;a.download=`IMMIGRATION_${upper(v.surname)}_${upper(v.givenName)}.pdf`;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
+
+function mrzDate(s){if(!/^\d{6}$/.test(s))return '';let yy=Number(s.slice(0,2)),mm=s.slice(2,4),dd=s.slice(4,6);let now=new Date().getFullYear()%100;let year=yy>now?1900+yy:2000+yy;return `${year}-${mm}-${dd}`}
+function parseMRZ(text){
+ const lines=text.toUpperCase().split(/\r?\n/).map(x=>x.replace(/[^A-Z0-9<]/g,'')).filter(x=>x.length>=38);
+ let pair=null;
+ for(let i=0;i<lines.length-1;i++){let a=lines[i],b=lines[i+1];if(a.startsWith('P')&&a.includes('RUS')&&b.length>=40){pair=[a,b];break}}
+ if(!pair)throw Error('Не удалось найти MRZ. Нужна чёткая фотография двух строк внизу страницы паспорта.');
+ let [a,b]=pair; b=b.padEnd(44,'<').slice(0,44);a=a.padEnd(44,'<').slice(0,44);
+ let names=a.slice(5).split('<<');let surname=(names[0]||'').replace(/</g,' ').trim();let given=(names[1]||'').replace(/</g,' ').trim();
+ let passport=b.slice(0,9).replace(/</g,'').trim();let dob=mrzDate(b.slice(13,19));let sex=b[20]==='M'?'MALE':b[20]==='F'?'FEMALE':'';let expiry=mrzDate(b.slice(21,27));
+ if(!surname||!given||!passport||!dob||!expiry)throw Error('MRZ распознана не полностью. Сделай фото ровнее и без бликов.');
+ return {surname,givenName:given,passport,dob,expiryDate:expiry,nationality:'RUSSIAN',sex};
+}
+async function scanPassport(){let file=$('#passportPhoto').files[0];if(!file){$('#passportScanStatus').textContent='Сначала выбери фотографию паспорта.';return}
+ if(!window.Tesseract){$('#passportScanStatus').textContent='Модуль распознавания не загрузился. Проверь интернет и обнови страницу.';return}
+ $('#scanPassportBtn').disabled=true;$('#passportScanStatus').textContent='Распознаю MRZ… Не закрывай страницу.';
+ try{let img=await createImageBitmap(file);let canvas=document.createElement('canvas');let scale=Math.min(3,2400/Math.max(img.width,img.height));canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);let ctx=canvas.getContext('2d');ctx.drawImage(img,0,0,canvas.width,canvas.height);let result=await Tesseract.recognize(canvas,'eng',{logger:m=>{if(m.status==='recognizing text')$('#passportScanStatus').textContent='Распознавание: '+Math.round((m.progress||0)*100)+'%'}});let data=parseMRZ(result.data.text);setValues(data);$('#passportScanStatus').textContent=`Распознано: ${data.surname} ${data.givenName}; паспорт ${data.passport}. Проверь все поля. Дату выдачи и орган выдачи введи вручную.`;
+ }catch(e){$('#passportScanStatus').textContent=e.message||'Ошибка распознавания. Попробуй другое фото.'}finally{$('#scanPassportBtn').disabled=false}}
+$('#scanPassportBtn').addEventListener('click',scanPassport);
+
 function showStatus(t){$('#status').textContent=t}
 async function renderRecords(){let items=await all();$('#records').innerHTML=items.length?items.sort((a,b)=>b.updated-a.updated).map(x=>`<div class="record"><div><strong>${esc(x.surname)} ${esc(x.givenName)}</strong><span>Паспорт: ${esc(x.passport||'—')}</span></div><div class="actions"><button class="secondary" data-load="${x.id}">Открыть</button><button class="danger" data-del="${x.id}">Удалить</button></div></div>`).join(''):'<small>Пока нет сохранённых записей.</small>'}
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -125,6 +151,6 @@ async function loadTemplate(){try{const saved=await get('settings','template');i
 $('#saveBtn').onclick=async()=>{let v=values();if(!v.surname||!v.givenName){showStatus('Укажи фамилию и имя.');return}let id=v.id||crypto.randomUUID();await put(STORE,{...v,id,updated:Date.now()});await renderRecords();showStatus('Данные клиента сохранены на этом устройстве.')};
 $('#generateBtn').onclick=async()=>{try{let v=values();if(!$('#clientForm').reportValidity())return;let warnings=collectWarnings(v);await makePDF(v);showStatus('PDF сформирован. '+(warnings.length?'Проверь: '+warnings.join(' '):'Проверь итоговый документ перед печатью.'))}catch(e){showStatus(e.message||'Ошибка формирования PDF.')}};
 $('#records').onclick=async e=>{let id=e.target.dataset.load||e.target.dataset.del;if(!id)return;if(e.target.dataset.load){let x=(await all()).find(r=>r.id===id);if(x)setValues(x);showStatus('Данные клиента загружены в форму.')}else if(confirm('Удалить сохранённые данные этого клиента?')){await del(id);await renderRecords()}};
-(async()=>{db=await openDB();$('#clientForm [name="submissionDate"]').value=localToday();await renderRecords();await loadTemplate();if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{})}})().catch(e=>showStatus('Не удалось открыть локальную базу: '+e.message));
+(async()=>{db=await openDB();let today=new Date();$('#clientForm [name="submissionDate"]').value=today.toISOString().slice(0,10);await renderRecords();await loadTemplate();if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{})}})().catch(e=>showStatus('Не удалось открыть локальную базу: '+e.message));
 </script>
 <script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));}</script></body></html>
