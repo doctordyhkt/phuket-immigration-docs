@@ -1,0 +1,3 @@
+Загрузите в GitHub файлы index.html, manifest.webmanifest, sw.js, icon.svg и TM7_STM_templates_clean.pdf.
+Удалите старый TM7_STM_templates_source.pdf: он содержит заполненный пример на первых страницах.
+Затем Settings → Pages → Deploy from a branch → main → /(root) → Save.
