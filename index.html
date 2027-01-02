@@ -20,6 +20,8 @@ small,.hint{font-size:12px;color:#64748b;line-height:1.45}.status{padding:10px;b
 .record{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid #edf0f4}
 .record strong{display:block;font-size:14px}.record span{font-size:12px;color:#64748b}
 @media(max-width:520px){.grid{grid-template-columns:1fr}.full{grid-column:auto}header{padding-top:18px}}
+footer{max-width:760px;margin:8px auto 0;padding:18px 14px calc(24px + env(safe-area-inset-bottom));text-align:center;color:#64748b;font-size:12px;line-height:1.5}
+footer strong{color:#334155;font-weight:700}
 </style>
 <link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon.svg"></head>
 <body>
@@ -242,4 +244,4 @@ $('#generateBtn').onclick=async()=>{try{let v=values();if(!$('#clientForm').repo
 $('#records').onclick=async e=>{let id=e.target.dataset.load||e.target.dataset.del;if(!id)return;if(e.target.dataset.load){let x=(await all()).find(r=>r.id===id);if(x)setValues(x);showStatus('Данные клиента загружены в форму.')}else if(confirm('Удалить сохранённые данные этого клиента?')){await del(id);await renderRecords()}};
 (async()=>{db=await openDB();let today=new Date();$('#clientForm [name="submissionDate"]').value=today.toISOString().slice(0,10);await renderRecords();await loadTemplate();if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{})}})().catch(e=>showStatus('Не удалось открыть локальную базу: '+e.message));
 </script>
-<script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));}</script></body></html>
+<script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));}</script><footer><strong>PHUKET IMMIGRATION DOCS · версия 7.0</strong><br>Сборка: 02.01.2027 · Если номер версии не изменился, обновление не загружено.</footer></body></html>
