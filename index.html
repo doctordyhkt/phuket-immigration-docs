@@ -33,8 +33,9 @@ small,.hint{font-size:12px;color:#64748b;line-height:1.45}.status{padding:10px;b
 <form id="clientForm">
 <div class="card"><h2>2. Автозаполнение по паспорту РФ</h2>
 <label>Фотография страницы загранпаспорта с фотографией и двумя строками MRZ внизу</label>
-<input id="passportPhoto" type="file" accept="image/*,.jpg,.jpeg,.png,.heic,.heif">
-<div class="actions" style="margin-top:10px"><button type="button" id="scanPassportBtn">Распознать паспорт</button></div>
+<input id="passportPhoto" type="file" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" aria-label="Выбрать фотографию паспорта">
+<div class="actions" style="margin-top:10px"><button type="button" id="choosePassportBtn" class="secondary">Выбрать фото из галереи</button><button type="button" id="scanPassportBtn">Распознать паспорт</button></div>
+<div id="passportFileName" class="hint" style="margin-top:7px">Файл не выбран</div>
 <div id="passportScanStatus" class="status">Выбери фото из галереи или сделай снимок. Перед переносом данных проверь распознанные поля.</div>
 <p class="hint">Лучше фотографировать страницу целиком, ровно, без бликов. Дата выдачи и орган выдачи обычно не входят в MRZ — их нужно будет заполнить вручную. Фото не сохраняется в базе клиентов.</p>
 </div>
@@ -148,29 +149,45 @@ function parseMRZ(text){
  if(!surname||!given||passport.length<7||!dob||!expiry)throw Error('MRZ найдена, но данные прочитаны не полностью. Попробуй фото крупнее, без бликов и строго сверху.');
  return {surname,givenName:given,passport,dob,expiryDate:expiry,nationality:'RUSSIAN',sex};
 }
+async function loadPhoto(file){
+ // Safari/iOS may not support createImageBitmap for HEIC; HTMLImageElement is a fallback.
+ try { return await createImageBitmap(file); } catch (_) {
+   const url=URL.createObjectURL(file);
+   try { const img=new Image(); await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('iPhone не смог открыть этот формат фото. В Фото выбери «Экспортировать как JPEG» или сделай скриншот.'));img.src=url;}); return img; }
+   finally { /* URL must remain alive while the image is drawn; revoke after draw below */ }
+ }
+}
+function cropCanvas(img,top,bottom,scale=3){
+ const y=Math.floor(img.height*top), h=Math.max(1,Math.floor(img.height*(bottom-top)));
+ const c=document.createElement('canvas');c.width=Math.min(4200,Math.round(img.width*scale));c.height=Math.min(1600,Math.round(h*scale));
+ const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,y,img.width,h,0,0,c.width,c.height);
+ const im=ctx.getImageData(0,0,c.width,c.height),d=im.data;
+ for(let i=0;i<d.length;i+=4){const g=.299*d[i]+.587*d[i+1]+.114*d[i+2];const v=g>170?255:(g<110?0:g);d[i]=d[i+1]=d[i+2]=v;}
+ ctx.putImageData(im,0,0);return c;
+}
 async function scanPassport(){
  const file=$('#passportPhoto').files[0];
- if(!file){$('#passportScanStatus').textContent='Сначала выбери фото из галереи или сделай снимок.';return;}
- if(!file.type.startsWith('image/')){$('#passportScanStatus').textContent='Нужен файл изображения JPG, PNG или HEIC.';return;}
- if(!window.Tesseract){$('#passportScanStatus').textContent='Модуль распознавания не загрузился. Проверь интернет, обнови страницу и попробуй снова.';return;}
- $('#scanPassportBtn').disabled=true;$('#passportScanStatus').textContent='Подготавливаю изображение…';
+ if(!file){$('#passportScanStatus').textContent='Сначала нажми «Выбрать фото из галереи» и выбери снимок страницы паспорта.';return;}
+ if(!window.Tesseract){$('#passportScanStatus').textContent='Модуль распознавания не загрузился. Проверь интернет и открой страницу в Safari.';return;}
+ $('#scanPassportBtn').disabled=true;$('#passportScanStatus').textContent='Открываю фотографию…';
+ let imageUrl=null;
  try{
-   let img=await createImageBitmap(file);
-   // MRZ occupies the bottom band of the Russian passport data page. Crop it to improve OCR.
-   const cropY=Math.floor(img.height*0.62), cropH=img.height-cropY;
-   let canvas=document.createElement('canvas'); const scale=Math.min(5,3000/Math.max(img.width,cropH));
-   canvas.width=Math.round(img.width*scale);canvas.height=Math.round(cropH*scale);
-   let ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,cropY,img.width,cropH,0,0,canvas.width,canvas.height);
-   let im=ctx.getImageData(0,0,canvas.width,canvas.height),d=im.data;
-   for(let i=0;i<d.length;i+=4){let g=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];let v=g>165?255:(g<95?0:g);d[i]=d[i+1]=d[i+2]=v;}
-   ctx.putImageData(im,0,0);
-   $('#passportScanStatus').textContent='Распознаю машинно-считываемые строки паспорта…';
-   const result=await Tesseract.recognize(canvas,'eng',{logger:m=>{if(m.status==='recognizing text')$('#passportScanStatus').textContent='Распознавание: '+Math.round((m.progress||0)*100)+'%';},tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<',tessedit_pageseg_mode:'6'});
-   const data=parseMRZ(result.data.text);setValues(data);
-   $('#passportScanStatus').textContent=`Распознано: ${data.surname} ${data.givenName}; паспорт ${data.passport}. Проверь данные. Дату выдачи и орган выдачи введи вручную.`;
- }catch(e){$('#passportScanStatus').textContent=e.message||'Ошибка распознавания. Попробуй другое фото.';}
- finally{$('#scanPassportBtn').disabled=false;}
+   let img;
+   try{img=await createImageBitmap(file);}catch(_){imageUrl=URL.createObjectURL(file);img=new Image();await new Promise((ok,no)=>{img.onload=ok;img.onerror=()=>no(Error('Не удалось открыть фото. Попробуй JPEG или PNG.'));img.src=imageUrl;});}
+   if(!img.width||!img.height)throw Error('Фотография пустая или повреждена.');
+   const regions=[[.55,1],[.62,1],[.48,.96]]; let lastText='';
+   for(let i=0;i<regions.length;i++){
+     $('#passportScanStatus').textContent=`Распознаю MRZ: попытка ${i+1} из ${regions.length}…`;
+     const canvas=cropCanvas(img,regions[i][0],regions[i][1],3.5);
+     const result=await Tesseract.recognize(canvas,'eng',{logger:m=>{if(m.status==='recognizing text')$('#passportScanStatus').textContent=`Распознавание: ${Math.round((m.progress||0)*100)}%`;},tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<',tessedit_pageseg_mode:i===1?'7':'6'});
+     lastText=result.data.text||'';
+     try{const data=parseMRZ(lastText);setValues(data);$('#passportScanStatus').textContent=`Распознано: ${data.surname} ${data.givenName}; паспорт ${data.passport}. Проверь поля и даты. Дату выдачи и орган выдачи введи вручную.`;return;}catch(e){if(i===regions.length-1)throw e;}
+   }
+ }catch(e){$('#passportScanStatus').textContent=(e&&e.message)||'Ошибка распознавания. Сделай фото страницы целиком, чтобы MRZ была резкой и без бликов.';}
+ finally{if(imageUrl)URL.revokeObjectURL(imageUrl);$('#scanPassportBtn').disabled=false;}
 }
+$('#choosePassportBtn').addEventListener('click',()=>$('#passportPhoto').click());
+$('#passportPhoto').addEventListener('change',()=>{const f=$('#passportPhoto').files[0];$('#passportFileName').textContent=f?`Выбрано: ${f.name} (${Math.round(f.size/1024)} КБ)`:'Файл не выбран';$('#passportScanStatus').textContent=f?'Фото загружено. Теперь нажми «Распознать паспорт».':'Выбери фотографию паспорта.';});
 $('#scanPassportBtn').addEventListener('click',scanPassport);
 
 function showStatus(t){$('#status').textContent=t}
