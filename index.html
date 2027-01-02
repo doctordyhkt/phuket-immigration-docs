@@ -128,25 +128,40 @@ async function makePDF(v){
 
 function mrzDate(s){if(!/^\d{6}$/.test(s))return '';let yy=Number(s.slice(0,2)),mm=s.slice(2,4),dd=s.slice(4,6);let now=new Date().getFullYear()%100;let year=yy>now?1900+yy:2000+yy;return `${year}-${mm}-${dd}`}
 function parseMRZ(text){
- const lines=text.toUpperCase().split(/\r?\n/).map(x=>x.replace(/[^A-Z0-9<]/g,'').replace(/O(?=\d)/g,'0')).filter(x=>x.length>=30);
+ // OCR sometimes inserts spaces inside MRZ rows; normalize and inspect all 44-char windows.
+ const raw=text.toUpperCase().replace(/[\r\n\t ]+/g,'');
+ const chunks=[];
+ for(let i=0;i<raw.length;i++){
+   const c=raw.slice(i,i+44);
+   if(c.length===44 && c[0]==='P' && c.slice(2,5).includes('RUS')) chunks.push(c);
+ }
  let pair=null;
- for(let i=0;i<lines.length;i++){
-   let a=lines[i];
-   if(a.startsWith('P') && (a.includes('RUS') || a.slice(2,5).includes('RUS'))){
-     let b=lines.slice(i+1).find(x=>x.length>=38 && /[0-9]/.test(x));
-     if(b){pair=[a,b];break;}
+ for(const a of chunks){
+   const pos=raw.indexOf(a)+44;
+   const tail=raw.slice(pos);
+   const m=tail.match(/[A-Z0-9<]{44}/g)||[];
+   const b=m.find(x=>/[0-9]/.test(x));
+   if(b){pair=[a,b];break;}
+ }
+ if(!pair){
+   const lines=text.toUpperCase().split(/\r?\n/).map(x=>x.replace(/[^A-Z0-9<]/g,''));
+   for(let i=0;i<lines.length;i++){
+     const a=lines[i]; if(a.startsWith('P')&&a.slice(2,5)==='RUS'){
+       const b=lines.slice(i+1).find(x=>x.length>=40&&/[0-9]/.test(x));
+       if(b){pair=[a.padEnd(44,'<').slice(0,44),b.padEnd(44,'<').slice(0,44)];break;}
+     }
    }
  }
- if(!pair)throw Error('Не найдены две строки MRZ. Выбери фото всей страницы паспорта, чтобы обе строки внизу были чётко видны.');
+ if(!pair)throw Error('Не удалось прочитать MRZ. Проверь, чтобы обе строки внизу паспорта были полностью видны, не обрезаны и занимали достаточно места на фото.');
  let [a,b]=pair; a=a.padEnd(44,'<').slice(0,44); b=b.padEnd(44,'<').slice(0,44);
- let names=a.slice(5).split('<<');
- let surname=(names[0]||'').replace(/</g,' ').trim();
- let given=(names[1]||'').replace(/</g,' ').trim();
- let passport=b.slice(0,9).replace(/</g,'').trim();
- let dob=mrzDate(b.slice(13,19));
- let sex=b[20]==='M'?'MALE':b[20]==='F'?'FEMALE':'';
- let expiry=mrzDate(b.slice(21,27));
- if(!surname||!given||passport.length<7||!dob||!expiry)throw Error('MRZ найдена, но данные прочитаны не полностью. Попробуй фото крупнее, без бликов и строго сверху.');
+ const names=a.slice(5).split('<<');
+ const surname=(names[0]||'').replace(/</g,' ').trim();
+ const given=(names[1]||'').replace(/</g,' ').trim();
+ const passport=b.slice(0,9).replace(/</g,'').trim();
+ const dob=mrzDate(b.slice(13,19));
+ const sex=b[20]==='M'?'MALE':b[20]==='F'?'FEMALE':'';
+ const expiry=mrzDate(b.slice(21,27));
+ if(!surname||!given||passport.length<7||!dob||!expiry)throw Error('MRZ обнаружена, но отдельные данные распознаны неверно. Попробуй фото ровнее и ближе.');
  return {surname,givenName:given,passport,dob,expiryDate:expiry,nationality:'RUSSIAN',sex};
 }
 async function loadPhoto(file){
@@ -157,33 +172,61 @@ async function loadPhoto(file){
    finally { /* URL must remain alive while the image is drawn; revoke after draw below */ }
  }
 }
-function cropCanvas(img,top,bottom,scale=3){
+function cropCanvas(img,top,bottom,scale=1.8){
  const y=Math.floor(img.height*top), h=Math.max(1,Math.floor(img.height*(bottom-top)));
- const c=document.createElement('canvas');c.width=Math.min(4200,Math.round(img.width*scale));c.height=Math.min(1600,Math.round(h*scale));
- const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,y,img.width,h,0,0,c.width,c.height);
+ // Keep the original aspect ratio. The old independent height cap compressed MRZ vertically on high-resolution iPhone photos.
+ const factor=Math.min(scale,3000/img.width,1800/h);
+ const w=Math.max(1,Math.round(img.width*factor)), outH=Math.max(1,Math.round(h*factor));
+ const c=document.createElement('canvas');c.width=w;c.height=outH;
+ const ctx=c.getContext('2d',{willReadFrequently:true});ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,y,img.width,h,0,0,w,outH);
  const im=ctx.getImageData(0,0,c.width,c.height),d=im.data;
- for(let i=0;i<d.length;i+=4){const g=.299*d[i]+.587*d[i+1]+.114*d[i+2];const v=g>170?255:(g<110?0:g);d[i]=d[i+1]=d[i+2]=v;}
+ for(let i=0;i<d.length;i+=4){const g=.299*d[i]+.587*d[i+1]+.114*d[i+2];const v=g>175?255:(g<115?0:g);d[i]=d[i+1]=d[i+2]=v;}
  ctx.putImageData(im,0,0);return c;
+}
+function parseVisualPassport(text){
+ const clean=text.replace(/\r/g,'\n').replace(/[|]/g,'I');
+ const lines=clean.split('\n').map(x=>x.trim()).filter(Boolean);
+ const dateCandidates=[];
+ for(const m of clean.matchAll(/\b(\d{2})[.\/-](\d{2})[.\/-](\d{4})\b/g)) dateCandidates.push(`${m[3]}-${m[2]}-${m[1]}`);
+ for(const m of clean.matchAll(/\b(\d{4})[.\/-](\d{2})[.\/-](\d{2})\b/g)) dateCandidates.push(m[0].replace(/[./]/g,'-'));
+ const norm=s=>s.toUpperCase().replace(/[^A-ZА-ЯЁ -]/g,'').trim();
+ let surname='',givenName='';
+ for(let i=0;i<lines.length;i++){
+   const l=lines[i];
+   if(/SURNAME|ФАМИЛИЯ/i.test(l)){surname=norm(l.replace(/.*?(SURNAME|ФАМИЛИЯ)[:\s]*/i,''));if(!surname&&lines[i+1])surname=norm(lines[i+1]);}
+   if(/GIVEN.?NAMES?|ИМЯ/i.test(l)){givenName=norm(l.replace(/.*?(GIVEN.?NAMES?|ИМЯ)[:\s]*/i,''));if(!givenName&&lines[i+1])givenName=norm(lines[i+1]);}
+ }
+ const nums=[...clean.matchAll(/\b\d{2}\s?\d{2,3}\s?\d{5,6}\b/g)].map(x=>x[0].replace(/\s/g,''));
+ const sex=/\bF\b|ЖЕН/i.test(clean)?'FEMALE':(/\bM\b|МУЖ/i.test(clean)?'MALE':'');
+ const dobLine=lines.find(x=>/DATE OF BIRTH|ДАТА РОЖДЕНИЯ/i.test(x));
+ const expiryLine=lines.find(x=>/DATE OF EXPIRY|ДАТА ОКОНЧАНИЯ/i.test(x));
+ const extractDate=x=>{if(!x)return '';const m=x.match(/\d{2}[.\/-]\d{2}[.\/-]\d{4}|\d{4}[.\/-]\d{2}[.\/-]\d{2}/);if(!m)return '';const a=m[0];return /^\d{4}/.test(a)?a.replace(/[./]/g,'-'):a.split(/[./-]/).reverse().join('-')};
+ return {surname,givenName,passport:nums[0]||'',dob:extractDate(dobLine)||dateCandidates[0]||'',expiryDate:extractDate(expiryLine)||dateCandidates[dateCandidates.length-1]||'',nationality:/RUS|РОСС/i.test(clean)?'RUSSIAN':'',sex};
 }
 async function scanPassport(){
  const file=$('#passportPhoto').files[0];
- if(!file){$('#passportScanStatus').textContent='Сначала нажми «Выбрать фото из галереи» и выбери снимок страницы паспорта.';return;}
+ if(!file){$('#passportScanStatus').textContent='Сначала выбери фотографию страницы паспорта.';return;}
  if(!window.Tesseract){$('#passportScanStatus').textContent='Модуль распознавания не загрузился. Проверь интернет и открой страницу в Safari.';return;}
- $('#scanPassportBtn').disabled=true;$('#passportScanStatus').textContent='Открываю фотографию…';
- let imageUrl=null;
+ $('#scanPassportBtn').disabled=true;$('#passportScanStatus').textContent='Открываю фотографию…';let imageUrl=null;
  try{
-   let img;
-   try{img=await createImageBitmap(file);}catch(_){imageUrl=URL.createObjectURL(file);img=new Image();await new Promise((ok,no)=>{img.onload=ok;img.onerror=()=>no(Error('Не удалось открыть фото. Попробуй JPEG или PNG.'));img.src=imageUrl;});}
+   let img;try{img=await createImageBitmap(file);}catch(_){imageUrl=URL.createObjectURL(file);img=new Image();await new Promise((ok,no)=>{img.onload=ok;img.onerror=()=>no(Error('Не удалось открыть фото. Попробуй JPEG или PNG.'));img.src=imageUrl;});}
    if(!img.width||!img.height)throw Error('Фотография пустая или повреждена.');
-   const regions=[[.55,1],[.62,1],[.48,.96]]; let lastText='';
+   const regions=[[.70,1],[.76,1],[.62,1],[0,1]];let mrzError='';
    for(let i=0;i<regions.length;i++){
-     $('#passportScanStatus').textContent=`Распознаю MRZ: попытка ${i+1} из ${regions.length}…`;
+     $('#passportScanStatus').textContent=`Проверяю MRZ: попытка ${i+1} из ${regions.length}…`;
      const canvas=cropCanvas(img,regions[i][0],regions[i][1],3.5);
-     const result=await Tesseract.recognize(canvas,'eng',{logger:m=>{if(m.status==='recognizing text')$('#passportScanStatus').textContent=`Распознавание: ${Math.round((m.progress||0)*100)}%`;},tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<',tessedit_pageseg_mode:i===1?'7':'6'});
-     lastText=result.data.text||'';
-     try{const data=parseMRZ(lastText);setValues(data);$('#passportScanStatus').textContent=`Распознано: ${data.surname} ${data.givenName}; паспорт ${data.passport}. Проверь поля и даты. Дату выдачи и орган выдачи введи вручную.`;return;}catch(e){if(i===regions.length-1)throw e;}
+     const result=await Tesseract.recognize(canvas,'eng',{logger:m=>{if(m.status==='recognizing text')$('#passportScanStatus').textContent=`Распознавание: ${Math.round((m.progress||0)*100)}%`;},tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<',tessedit_pageseg_mode:i===1?'7':(i===2?'11':'6')});
+     try{const data=parseMRZ(result.data.text||'');setValues(data);$('#passportScanStatus').textContent=`Распознано по MRZ: ${data.surname} ${data.givenName}. Проверь все поля.`;return;}catch(e){mrzError=e.message;}
    }
- }catch(e){$('#passportScanStatus').textContent=(e&&e.message)||'Ошибка распознавания. Сделай фото страницы целиком, чтобы MRZ была резкой и без бликов.';}
+   // Fallback for non-machine-readable/poorly printed 5-year passports: OCR the whole identity page.
+   $('#passportScanStatus').textContent='MRZ не найдена. Пробую распознать текст страницы паспорта…';
+   const full=cropCanvas(img,0,1,2.4);
+   const visual=await Tesseract.recognize(full,'eng',{logger:m=>{if(m.status==='recognizing text')$('#passportScanStatus').textContent=`Распознаю текст страницы: ${Math.round((m.progress||0)*100)}%`;},tessedit_pageseg_mode:'11'});
+   const data=parseVisualPassport(visual.data.text||'');
+   const hasAny=data.surname||data.givenName||data.passport||data.dob||data.expiryDate;
+   if(hasAny){setValues(data);$('#passportScanStatus').textContent='Распознаны отдельные данные со страницы без MRZ. Проверь и исправь каждое поле: распознавание обычного текста может ошибаться. Если ФИО или даты пустые — введи их вручную.';return;}
+   throw Error('Не удалось распознать данные. Сфотографируй страницу целиком, без бликов, ровно и ближе. Можно также прислать пример страницы без личных данных для настройки распознавания.');
+ }catch(e){$('#passportScanStatus').textContent=(e&&e.message)||'Ошибка распознавания. Попробуй другое фото.';}
  finally{if(imageUrl)URL.revokeObjectURL(imageUrl);$('#scanPassportBtn').disabled=false;}
 }
 $('#choosePassportBtn').addEventListener('click',()=>$('#passportPhoto').click());
